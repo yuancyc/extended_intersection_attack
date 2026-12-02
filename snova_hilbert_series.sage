@@ -5,6 +5,9 @@
 #  the reduced system of the extended intersection attack:
 #      prediction  vs  exact measurement
 #
+#  The first part runs a few UOV instances (symmetric forms, m = o) with
+#  t = 2, 3, 4 over F_16 / F_256; the second part runs the SNOVA ones.
+#
 #  --------------------------------------------------------------------
 #  1. The F_q equivalence
 #  --------------------------------------------------------------------
@@ -47,8 +50,8 @@
 #  is d = 3, and the gap there is exactly the number of linear syzygies.
 #
 #  Usage:  sage snova_hilbert_series.sage
-#          (the full grid of CASES takes ~15-30 min and peaks near 0.5 GB;
-#           remove cases from CASES to shorten it)
+#          (UOV part ~2 min; SNOVA part ~20-40 min and peaks near 2 GB; drop the last
+#           one or two rows of CASES to shorten it)
 # ============================================================
 
 from sage.all import *
@@ -376,7 +379,7 @@ def build_snova(Fq, v, o, ell, seed=None):
         rows.append(row)
     rank = matrix(Fq, rows).rank()
     return {"N": N, "ln": ln, "t": t, "s": s, "rels": rels, "rank": rank,
-            "deficit": rels - rank, "polys": polys}
+            "deficit": rels - rank, "deficit_expected": t * ell, "polys": polys}
 
 
 def mat_to_vec(Mx):
@@ -418,7 +421,7 @@ def monomials_exact(n, d):
     return out
 
 
-def macaulay_hf(Fq, polys, N, dmax, max_entries=40000000):
+def macaulay_hf(Fq, polys, N, dmax, max_entries=210000000):
     HF = [None] * (dmax + 1)
     ranks = [None] * (dmax + 1)
     HF[0] = 1
@@ -465,156 +468,273 @@ def cumsum(hf):
 #  main
 # ---------------------------------------------------------------
 CASES = [
-    # (v, o, ell, q, seed).
-    # A. ell = 2, o = 1, v = 2..11:  M = 30 fixed, N = 11..48, so M/N falls
-    #    from 2.73 to 0.62 and crosses M = N between v = 6 and v = 7.
-    (2, 1, 2, 16, 11),
-    (3, 1, 2, 16, 12),
-    (4, 1, 2, 16, 13),
-    (5, 1, 2, 16, 14),
-    (6, 1, 2, 16, 15),
-    (7, 1, 2, 16, 16),
-    (8, 1, 2, 16, 17),
-    (9, 1, 2, 16, 18),
-    (10, 1, 2, 16, 19),
-    (11, 1, 2, 16, 20),
-    # B. ell = 2, o = 2, v = 4..8:  M = 66, N = 21..40.
-    (4, 2, 2, 16, 21),
-    (5, 2, 2, 16, 22),
-    (6, 2, 2, 16, 23),
-    (7, 2, 2, 16, 24),
-    (8, 2, 2, 16, 25),
-    # C. ell = 2, o = 3, v = 6,7:  M = 102, N = 31, 37.
-    (6, 3, 2, 16, 26),
-    (7, 3, 2, 16, 27),
-    # D. ell = 3 (t = 4), the only case whose d = 3 matrix still fits:
-    #    N = 34, rels = 144, M = 132 (M/N = 3.88, the most overdetermined).
-    (3, 1, 3, 16, 28),
-    # E. the same (v,o,ell) = (5,1,2) over seven fields: the prediction does
-    #    not depend on q, so any difference here is a field effect.
-    (5, 1, 2, 4, 29),
-    (5, 1, 2, 8, 30),
-    (5, 1, 2, 32, 31),
-    (5, 1, 2, 64, 32),
-    (5, 1, 2, 128, 33),
-    (5, 1, 2, 256, 34),
-    # F. repeated seeds: is the verdict stable from instance to instance?
-    (2, 1, 2, 16, 41),
-    (4, 1, 2, 16, 42),
-    (6, 1, 2, 16, 43),
-    (4, 2, 2, 16, 44),
-    (5, 2, 2, 16, 45),
+    # (v, o, ell, q, seed), q = 16 fixed, and every (v,o) satisfies
+    # 2o < v < 3o, so s = 3 = t: the s*lo-lv-1 linear constraints are imposed
+    # and the guessing exponent is zero.
+    # With l = 2 the reduced system has N = 6v-2o+1 variables and the d = 3
+    # Macaulay matrix has (t^2 m)*N rows and C(N+2,3) columns.  Inside
+    # 2o < v < 3o this leaves exactly the five points below within the budget;
+    # the next one, (11,4) N=59, needs 3.1e8 entries (~2.5 GB) and is left out.
+    #   (v,o)  N   rels   M   D_HF   d=3 entries
+    (5, 2, 2, 16, 11),      #  27    72   66    5    7.1e6
+    (7, 3, 2, 16, 12),      #  37   108  102    6    3.7e7
+    (8, 3, 2, 16, 13),      #  43   108  102    7    6.6e7
+    (9, 4, 2, 16, 14),      #  47   144  138    6    1.3e8
+    (10, 4, 2, 16, 15),     #  53   144  138    7    2.0e8
 ]
+
+
+# ---------------------------------------------------------------
+#  UOV instances (symmetric forms, m = o)
+# ---------------------------------------------------------------
+def build_uov_reduced(Fq, v, o, t, seed=None):
+    """Reduced system of the t-block attack on a UOV instance over F_q.
+
+    P_k(y_i) for 1 <= i <= t and P'_k(y_i,y_j) for i < j (symmetric polar
+    form), i.e. t(t+1)/2 * m relations with m = o and a rank deficit of t.
+    At t = s the s*o-v-1 linear constraints are imposed as a generic section.
+    """
+    if seed is not None:
+        set_random_seed(seed)
+    n = v + o
+    sym = (Fq.characteristic() != 2)
+    Q = []
+    for _ in range(o):
+        F = matrix(Fq, n, n)
+        for i in range(n):
+            for j in range(i, n):
+                F[i, j] = Fq.random_element()
+        for i in range(v, n):
+            for j in range(i, n):
+                F[i, j] = Fq.zero()
+        if sym:
+            for i in range(n):
+                for j in range(i):
+                    F[i, j] = F[j, i]
+        Q.append(F)
+    T = identity_matrix(Fq, n)
+    for i in range(v):
+        for j in range(o):
+            T[i, v + j] = Fq.random_element()
+    Q = [T.transpose() * F * T for F in Q]
+    B = [Q[k] + Q[k].transpose() for k in range(o)]
+
+    Ws = []
+    for _ in range(t):
+        W = None
+        for _ in range(500):
+            Wc = zero_matrix(Fq, n, n)
+            for Bk in B:
+                c = Fq.random_element()
+                if c != 0:
+                    Wc += c * Bk
+            if Wc.rank() == n:
+                W = Wc
+                break
+        if W is None:
+            return None
+        Ws.append(W)
+
+    N = (t - 1) * n
+    Nm = []
+    for i in range(t - 1):
+        Mi = zero_matrix(Fq, n, N)
+        for r in range(n):
+            Mi[r, i * n + r] = Fq.one()
+        Nm.append(Mi)
+    Mt = zero_matrix(Fq, n, N)
+    Wti = Ws[t - 1].inverse()
+    for i in range(t - 1):
+        Mt[:, i * n:(i + 1) * n] = Wti * Ws[i]
+    Nm.append(Mt)
+
+    forms = []
+    for i in range(t):
+        Ni = Nm[i]
+        for k in range(o):
+            forms.append(Ni.transpose() * Q[k] * Ni)
+    for i in range(t):
+        for j in range(i + 1, t):
+            for k in range(o):
+                forms.append(Nm[i].transpose() * B[k] * Nm[j])
+
+    s = bound_s(v, o)
+    if t == s:
+        N1 = (s - 1) * n - (s * o - v - 1)
+        if N1 < N:
+            P = None
+            for _ in range(100):
+                Qr = random_matrix(Fq, N, N1)
+                if Qr.rank() == N1:
+                    P = Qr
+                    break
+            if P is None:
+                return None
+            forms = [P.transpose() * Y * P for Y in forms]
+            N = N1
+
+    polys = [mat_to_quad(Y, N) for Y in forms]
+    rels = len(polys)
+    monos = list(_monomials_deg2(N))
+    index = {e: i for i, e in enumerate(monos)}
+    rows = []
+    for p in polys:
+        row = [Fq.zero()] * len(monos)
+        for e, c in p.items():
+            row[index[e]] += c
+        rows.append(row)
+    rank = matrix(Fq, rows).rank()
+    return {"N": N, "t": t, "s": s, "rels": rels, "rank": rank,
+            "deficit": rels - rank, "deficit_expected": t, "polys": polys}
+
+
+UOV_CASES = [
+    # (v, o, t, q, seed).  m = o public forms, n = v+o must be even for q even
+    # (the polar matrices are alternating, so W has even rank).  t = 3 needs
+    # v >= 2o, t = 4 needs v >= 3o.
+    #   (v,o)  t   q      N   rels   M   d=3 entries
+    (4, 2, 3, 16, 51),      #  11    12    9    3.8e4
+    (6, 2, 3, 16, 52),      #  16    12    9    1.6e5
+    (8, 2, 3, 256, 53),     #  20    12    9    3.7e5
+    (10, 4, 3, 256, 54),    #  27    24   21    2.4e6
+    (6, 2, 4, 16, 55),      #  23    20   16    1.1e6
+    (8, 2, 4, 256, 56),     #  30    20   16    3.0e6
+    (9, 3, 4, 16, 57),      #  34    30   26    7.3e6
+    (12, 4, 4, 256, 58),    #  45    40   36    2.9e7
+    # t = 2 (classical attack, v < 2o): here M > N, so D exists -- contrast
+    # with the t = 3,4 rows above, where m = o forces M < N.
+    (10, 8, 2, 16, 61),     #  13    24   22    1.4e5
+    (12, 8, 2, 256, 62),    #  17    24   22    4.0e5
+]
+
+
+def report_body(Fq, info, ts):
+    """Print the prediction/measurement table of one instance; return a row."""
+    N, rels, M = info["N"], info["rels"], info["rank"]
+    D = degree_of_regularity(M, N)
+    Dhf = degree_of_regularity_hf(M, N)
+    print("    N = %d, rels = %d, rank M = %d (deficit %d, expected %d)"
+          % (N, rels, M, info["deficit"], info["deficit_expected"]))
+    if D is None:
+        print("    prediction: M = %d <= N = %d -> no D at k'=0" % (M, N))
+    else:
+        print("    prediction: M = %d > N = %d; D_FXL = %d, D_HF = %s"
+              % (M, N, D, "%d" % Dhf if Dhf is not None else "none"))
+    print("    predicted p_0..p_8: %s"
+          % " ".join("%d" % hilbert_coeff(M, N, d) for d in range(9)))
+    if info["deficit"] != info["deficit_expected"]:
+        print("    NOTE: deficit %d != expected %d"
+              % (info["deficit"], info["deficit_expected"]))
+    dmax = min(8, (D + 2) if D is not None else 8)
+    t2 = time.time()
+    HF, ranks, done = macaulay_hf(Fq, info["polys"], N, dmax)
+    h = cumsum(HF)
+    dtop = max(done)
+    if D is not None:
+        dtop = max(dtop, D)
+    cum, hf_pred = predicted_series(M, N, dtop)
+    if Dhf is not None:                 # HF(d) = 0, h(d) = h(D_HF-1) beyond D_HF
+        L = cum[Dhf - 1] if Dhf >= 1 else 0
+        for d in range(Dhf, len(cum)):
+            hf_pred[d] = 0
+            cum[d] = L
+    print("    Macaulay ranks for d = %s  (%.1f s)"
+          % (",".join(str(d) for d in done), time.time() - t2))
+    print("      %2s %10s %10s %10s %10s %6s"
+          % ("d", "HF_meas", "HF_pred", "h_meas", "p_pred", "h-p"))
+    for d in done:
+        print("      %2d %10d %10d %10d %10d %6d"
+              % (d, HF[d], hf_pred[d], h[d], cum[d], h[d] - cum[d]))
+    first = None
+    for d in done:
+        if h[d] != cum[d]:
+            first = d
+            break
+    dm = max(done)
+    gap = h[dm] - cum[dm]
+    if first is None:
+        print("    -> matches the semi-regular prediction in every computed degree")
+    else:
+        print("    -> first difference at d = %d (h-p = %d)" % (first, gap))
+    print()
+    return (N, M, Dhf, dm, gap, first, ts)
 
 
 def main():
     t0 = time.time()
     bar = "=" * 96
     print(bar)
-    print("  SNOVA in the F_q equivalence (l*v, l*o, q, l^2*m1)")
-    print("  reduced system of the extended intersection attack, t = l+1 blocks")
+    print("  Hilbert series of the reduced systems: SNOVA (F_q) and UOV")
+    print("  semi-regular prediction vs exact Macaulay ranks")
     print(bar)
     print("""
-  Prediction.  With N = l^2 n variables (n = v+o), rels = t^2 m relations
-  (m = l^2 m1) and rank M = rels - t l, the semi-regular model gives
+  Prediction.  For a reduced system with N variables, rels relations and rank
+  M = rels - deficit, the semi-regular model gives
       HF(d) = [z^d] (1-z^2)^M/(1-z)^N ,  p_d = [z^d] (1-z^2)^M/(1-z)^(N+1)
-      D_HF  = min { d : HF(d) <= 0 }      (Hilbert function)
-      D_FXL = min { d : p_d  <= 0 }      (FXL; one degree coarser)
-  both exist only when M > N.  The comparison truncates the prediction at
-  D_HF (HF(d) = 0 and h(d) = h(D_HF-1) for d >= D_HF).
+      D_HF  = min { d : HF(d) <= 0 } ,   D_FXL = min { d : p_d <= 0 }
+  (both exist only when M > N).  The comparison truncates at D_HF.
   Measurement.  HF(d) = #(monomials of degree d) - rank(degree-d Macaulay
-  matrix) over F_q, exact, no Groebner basis.  At t = s the system is the
-  generic linear section with N = (s-1)ln - (s*lo-lv-1), as in Table 1.
+  matrix) over F_q.  At t = s the s*o-v-1 linear constraints are imposed as
+  a generic linear section (SNOVA: s*lo-lv-1).
 """)
     results = []
+
+    # ---- UOV over F_q (symmetric forms, m = o) -- cheap, runs first ----
+    for (v, o, t, q, seed) in UOV_CASES:
+        Fq = GF(q)
+        t1 = time.time()
+        info = build_uov_reduced(Fq, v, o, t, seed)
+        if info is None:
+            print("  UOV (%d,%d,t=%d,q=%d): no invertible W" % (v, o, t, q))
+            continue
+        print("-" * 96)
+        print("  UOV (v=%d, o=%d, t=%d, q=%d):  n=%d, N=%d, rels=%d"
+              % (v, o, t, q, v + o, info["N"], info["rels"]))
+        if info["t"] == info["s"]:
+            nc = info["s"] * o - v - 1
+            print("    (t = s = %d: %d = s*o-v-1 linear constraints imposed)"
+                  % (info["s"], nc))
+        print("    build+rank: %.1f s" % (time.time() - t1))
+        results.append(("U(%d,%d,t=%d,q=%d)" % (v, o, t, q),) +
+                       report_body(Fq, info, info["t"] == info["s"]))
+
+    # ---- SNOVA over F_q (t = l+1) ----
     for (v, o, ell, q, seed) in CASES:
         Fq = GF(q)
         t1 = time.time()
         info = build_snova(Fq, v, o, ell, seed)
         if info is None:
-            print("  (v=%d,o=%d,l=%d,q=%d): no invertible W" % (v, o, ell, q))
+            print("  SNOVA (%d,%d,l=%d,q=%d): no invertible W" % (v, o, ell, q))
             continue
-        N, rels, M = info["N"], info["rels"], info["rank"]
-        D = degree_of_regularity(M, N)
-        Dhf = degree_of_regularity_hf(M, N)
         print("-" * 96)
-        print("  (v=%d, o=%d, l=%d, q=%d):  n=%d, ln=%d, t=%d, N=%d, rels=%d, "
-              "rank M=%d, deficit=%d (t*l=%d)"
-              % (v, o, ell, q, v + o, ell * (v + o), info["t"], N, rels, M,
-                 info["deficit"], info["t"] * ell))
+        print("  SNOVA (v=%d, o=%d, l=%d, q=%d):  n=%d, ln=%d, t=%d, N=%d, rels=%d"
+              % (v, o, ell, q, v + o, ell * (v + o), info["t"], info["N"],
+                 info["rels"]))
         if info["t"] == info["s"]:
             nc = info["s"] * ell * o - ell * v - 1
-            print("    (t = s = %d: %d = s*lo-lv-1 generic linear constraints imposed,"
+            print("    (t = s = %d: %d = s*lo-lv-1 linear constraints imposed)"
                   % (info["s"], nc))
-            print("     N = (s-1)ln - %d = %d)" % (nc, N))
         print("    build+rank: %.1f s" % (time.time() - t1))
-        if D is None:
-            print("    prediction: M = %d <= N = %d -> no D at k'=0" % (M, N))
-        else:
-            print("    prediction: M = %d > N = %d; D_FXL = %d, D_HF = %s"
-                  % (M, N, D, "%d" % Dhf if Dhf is not None else "none"))
-        print("    predicted p_0..p_8: %s"
-              % " ".join("%d" % hilbert_coeff(M, N, d) for d in range(9)))
-        if info["deficit"] != info["t"] * ell:
-            print("    NOTE: deficit %d != t*l = %d"
-                  % (info["deficit"], info["t"] * ell))
-        t2 = time.time()
-        dmax = min(8, (D + 2) if D is not None else 8)
-        HF, ranks, done = macaulay_hf(Fq, info["polys"], N, dmax)
-        h = cumsum(HF)
-        dtop = max(done)
-        if D is not None:
-            dtop = max(dtop, D)
-        cum, hf_pred = predicted_series(M, N, dtop)
-        # The Hilbert function vanishes from D_HF on; truncate there (the FXL
-        # degree D above comes from the +1 series and is one degree coarser).
-        if Dhf is not None:
-            L = cum[Dhf - 1] if Dhf >= 1 else 0
-            for d in range(Dhf, len(cum)):
-                hf_pred[d] = 0
-                cum[d] = L
-        print("    Macaulay ranks for d = %s  (%.1f s)"
-              % (",".join(str(d) for d in done), time.time() - t2))
-        print("      %2s %10s %10s %10s %10s %6s  %s"
-              % ("d", "HF_meas", "HF_pred", "h_meas", "p_pred", "h-p", "note"))
-        for d in done:
-            note = ""
-            if d == 2:
-                note = "forced by the deficit"
-            elif d == 3 and ranks[3] is not None:
-                note = "linear syzygies: %d" % (M * N - ranks[3])
-            print("      %2d %10d %10d %10d %10d %6d  %s"
-                  % (d, HF[d], hf_pred[d], h[d], cum[d], h[d] - cum[d], note))
-        first = None
-        for d in done:
-            if h[d] != cum[d]:
-                first = d
-                break
-        if first is None:
-            print("    -> matches the semi-regular prediction in every computed degree")
-        else:
-            print("    -> first difference at d = %d (h-p = %d)"
-                  % (first, h[first] - cum[first]))
-        dm = max(done)
-        results.append((v, o, ell, N, M, Dhf, dm, h[dm] - cum[dm], first,
-                        info["t"] == info["s"]))
-        print()
+        results.append(("S(%d,%d,l=%d,q=%d)" % (v, o, ell, q),) +
+                       report_body(Fq, info, info["t"] == info["s"]))
+
+    # ---- summary ----
     print(bar)
     print("  SUMMARY: measured minus predicted at the deepest computed degree")
-    print("  %-8s %2s %4s %6s %5s %4s %4s %5s %8s %6s  %s"
-          % ("(v,o)", "t", "N", "M", "M/N", "t=s", "D_HF", "d_max", "h-p",
+    print("  %-18s %4s %6s %5s %4s %4s %5s %8s %6s  %s"
+          % ("instance", "N", "M", "M/N", "t=s", "D_HF", "d_max", "h-p",
              "first", "verdict"))
-    for (v, o, ell, N, M, Dhf, dm, gap, first, ts) in results:
+    for (tag, N, M, Dhf, dm, gap, first, ts) in results:
         if first is None:
             verdict = "match"
         elif first == 3:
             verdict = "extra linear syzygies"
         else:
             verdict = "differs at d=%d" % first
-        print("  %-8s %2d %4d %6d %5.2f %4s %4s %5d %8d %6s  %s"
-              % ("(%d,%d)" % (v, o), ell + 1, N, M, float(M) / N,
-                 "yes" if ts else "-", Dhf if Dhf is not None else "-",
-                 dm, gap, first if first is not None else "-", verdict))
+        print("  %-18s %4d %6d %5.2f %4s %4s %5d %8d %6s  %s"
+              % (tag, N, M, float(M) / N, "yes" if ts else "-",
+                 Dhf if Dhf is not None else "-", dm, gap,
+                 first if first is not None else "-", verdict))
     print(bar)
     print("  total %.1f s" % (time.time() - t0))
     print(bar)
