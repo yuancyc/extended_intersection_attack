@@ -12,6 +12,7 @@ estimates for the third-round parameters.
 | `uov_toy_attack_procedure.sage` | Geometry and procedure of the attack: dimensions, intersection, success rate, returned solution |
 | `snova_toy_independence.sage` | Same for the ordered forms (SNOVA), plus a left-kernel analysis |
 | `snova_benchmark.sage` | End-to-end attack on a toy SNOVA system (M4GB) |
+| `snova_hilbert_series.sage` | Hilbert series of the reduced SNOVA system in the $\mathbb{F}_q$ representation: semi-regular prediction vs exact Macaulay ranks, on small instances |
 | `{mayo,qr-uov,snova}_complexity_calculation.sage` | Cost model on MAYO, QR-UOV (lifted), SNOVA (both equivalences) |
 | `m4gb/` | Vendored solver sources (M4GB, OpenF4); must be built |
 
@@ -46,6 +47,7 @@ sage mayo_complexity_calculation.sage   # seconds
 sage qr-uov_complexity_calculation.sage # seconds
 sage snova_complexity_calculation.sage  # seconds
 sage snova_toy_independence.sage        # minutes to tens of minutes
+sage snova_hilbert_series.sage          # ~15 min (29 small cases)
 sage snova_benchmark.sage               # needs ./m4gb/solver.sh
 ```
 
